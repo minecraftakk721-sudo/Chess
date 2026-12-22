@@ -53,7 +53,7 @@ jobs:
           android {
               namespace 'com.chess.hint'
               compileSdk 34
-              defaultConfig { applicationId "com.chess.hint"; minSdk 21; targetSdk 34; versionCode 3; versionName "3.0" }
+              defaultConfig { applicationId "com.chess.hint"; minSdk 21; targetSdk 34; versionCode 4; versionName "4.0" }
               compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
           }
           dependencies { implementation 'androidx.appcompat:appcompat:1.6.1' }
@@ -62,7 +62,8 @@ jobs:
           cat > app/src/main/AndroidManifest.xml << 'EOF'
           <?xml version="1.0" encoding="utf-8"?>
           <manifest xmlns:android="http://schemas.android.com/apk/res/android">
-              <application android:label="Chess Hint" android:theme="@style/Theme.AppCompat.NoActionBar" android:hardwareAccelerated="true">
+              <uses-permission android:name="android.permission.INTERNET" />
+              <application android:label="Chess Hint" android:theme="@style/Theme.AppCompat.NoActionBar" android:hardwareAccelerated="true" android:usesCleartextTraffic="true">
                   <activity android:name=".MainActivity" android:exported="true" android:screenOrientation="portrait" android:configChanges="orientation|screenSize|keyboardHidden">
                       <intent-filter>
                           <action android:name="android.intent.action.MAIN" />
@@ -97,10 +98,6 @@ jobs:
           }
           EOF
 
-          curl -L -o app/src/main/assets/stockfish.js "https://cdn.jsdelivr.net/npm/stockfish@19.0.2/src/stockfish-19-lite-single.js"
-          curl -L -o app/src/main/assets/stockfish.wasm "https://cdn.jsdelivr.net/npm/stockfish@19.0.2/src/stockfish-19-lite-single.wasm"
-          ls -lh app/src/main/assets/
-
       - name: Create index.html
         run: |
           cat > app/src/main/assets/index.html << 'HTMLEOF'
@@ -127,10 +124,12 @@ jobs:
           .pb{color:#111;text-shadow:0 0 2px #fff}
           button{padding:10px 14px;border:0;border-radius:9px;background:#1c2029;color:#e8eaed;font-weight:600;cursor:pointer;border:1px solid #2f3643}
           button.primary{background:#4a9eff}
+          button.primary:disabled{background:#333;color:#666;cursor:default}
           .row{display:flex;gap:6px;flex-wrap:wrap;justify-content:center}
-          #status{font-size:15px;color:#3ddc84;min-height:22px;text-align:center;font-weight:700}
+          #status{font-size:15px;color:#3ddc84;min-height:22px;text-align:center;font-weight:700;max-width:94vw}
           #status.enemy{color:#ffb84a}
           #status.check{color:#ff5c5c}
+          #status.err{color:#ff5c5c}
           #arrow{position:absolute;inset:0;pointer-events:none;z-index:6}
           #result{width:min(96vw,460px);background:#1c2029;border-radius:12px;padding:10px;border:1px solid #2f3643;display:none}
           #result.show{display:block}
@@ -148,7 +147,7 @@ jobs:
             <button id="newBtn">Новая</button>
             <button id="flipBtn">⇅</button>
           </div>
-          <div id="status">Загрузка Stockfish...</div>
+          <div id="status">Готово. Ход: белые</div>
           <div id="result"></div>
 
           <script>
@@ -260,74 +259,54 @@ jobs:
             return rows.join('/')+' '+state.turn+' '+castling+' '+ep+' 0 1';
           }
 
-          /* ---------- STOCKFISH ---------- */
-          let sf = null;
-          let sfReady = false;
-          let sfLines = {};
-          let sfCallback = null;
-          let sfTimeout = null;
+          /* ---------- STOCKFISH ЧЕРЕЗ ИНТЕРНЕТ (Lichess Cloud) ---------- */
+          async function getStockfishHint(fen){
+            // 1. Lichess Cloud Eval
+            try {
+              const url = 'https://lichess.org/api/cloud-eval?fen=' + encodeURIComponent(fen) + '&multiPv=3';
+              const resp = await fetch(url);
+              if(resp.status === 200){
+                const data = await resp.json();
+                if(data && data.pvs && data.pvs.length){
+                  return {
+                    source: 'Lichess Stockfish',
+                    moves: data.pvs.map(pv => ({
+                      uci: pv.moves.split(' ')[0],
+                      eval: pv.eval || { cp: 0 }
+                    })),
+                    eval: data.eval || { cp: 0 }
+                  };
+                }
+              }
+            } catch(e) {
+              console.warn('Lichess cloud failed:', e);
+            }
 
-          function initStockfish(){
-            try{
-              if(typeof Stockfish === 'undefined'){
-                statusEl.textContent = 'Stockfish не загружен';
-                return;
+            // 2. Stockfish Online API
+            try {
+              const url = 'https://stockfish.online/api/s/v2.php?fen=' + encodeURIComponent(fen) + '&depth=12';
+              const resp = await fetch(url);
+              if(resp.ok){
+                const d = await resp.json();
+                if(d && d.success && d.bestmove){
+                  const uci = d.bestmove.replace('bestmove ', '').split(' ')[0];
+                  const evalCp = d.evaluation !== undefined ? Math.round(d.evaluation * 100) : 0;
+                  const mate = d.mate !== undefined ? d.mate : null;
+                  return {
+                    source: 'Stockfish Online',
+                    moves: [{
+                      uci: uci,
+                      eval: mate != null ? { mate: +mate } : { cp: evalCp }
+                    }],
+                    eval: mate != null ? { mate: +mate } : { cp: evalCp }
+                  };
+                }
               }
-              Stockfish().then(engine => {
-                sf = engine;
-                sf.addMessageListener(line => onSFMessage(line));
-                sf.postMessage('uci');
-                sf.postMessage('isready');
-              }).catch(e => {
-                console.error(e);
-                statusEl.textContent = 'Ошибка Stockfish';
-              });
-            }catch(e){
-              console.error(e);
-              statusEl.textContent = 'Ошибка запуска Stockfish';
+            } catch(e) {
+              console.warn('Stockfish online failed:', e);
             }
-          }
 
-          function onSFMessage(msg){
-            if(!msg) return;
-            if(msg.includes('uciok') || msg.includes('readyok')){
-              if(!sfReady){ sfReady = true; updateStatus(); }
-            }
-            if(msg.startsWith('info') && msg.includes('multipv')){
-              const mpv = msg.match(/multipv (\d+)/);
-              const cp = msg.match(/score cp (-?\d+)/);
-              const mate = msg.match(/score mate (-?\d+)/);
-              const pv = msg.match(/ pv (.+)$/);
-              if(mpv && pv){
-                sfLines[+mpv[1]] = {
-                  eval: mate ? {mate:+mate[1]} : {cp:+(cp?cp[1]:0)},
-                  pv: pv[1].trim().split(' ')
-                };
-              }
-            }
-            if(msg.startsWith('bestmove')){
-              clearTimeout(sfTimeout);
-              if(sfCallback){
-                const cb = sfCallback; sfCallback = null;
-                cb(sfLines, msg);
-              }
-            }
-          }
-
-          function askStockfish(fen, ms, cb){
-            if(!sf){ cb(null, null); return; }
-            sfLines = {};
-            sfCallback = cb;
-            sf.postMessage('setoption name MultiPV value 3');
-            sf.postMessage('position fen ' + fen);
-            sf.postMessage('go movetime ' + ms);
-            sfTimeout = setTimeout(() => {
-              if(sfCallback){
-                sf.postMessage('stop');
-                const c = sfCallback; sfCallback = null;
-                c(sfLines, '');
-              }
-            }, ms + 2000);
+            return null;
           }
 
           /* ---------- UI ---------- */
@@ -431,7 +410,7 @@ jobs:
           }
 
           function updateStatus(){
-            statusEl.classList.remove('enemy','check');
+            statusEl.classList.remove('enemy','check','err');
             const moves = legalMoves(board,state);
             if(moves.length === 0){
               if(inCheck(board,state.turn)){
@@ -441,10 +420,6 @@ jobs:
               } else {
                 statusEl.textContent = 'Пат — ничья';
               }
-              return;
-            }
-            if(!sfReady){
-              statusEl.textContent = 'Загрузка Stockfish...';
               return;
             }
             const turn = state.turn==='w' ? 'белые' : 'чёрные';
@@ -457,39 +432,36 @@ jobs:
             if(state.turn === 'b') statusEl.classList.add('enemy');
           }
 
-          document.getElementById('hintBtn').onclick = () => {
-            if(legalMoves(board,state).length === 0){ return; }
-            if(!sf){ return; }
-            statusEl.textContent = 'Stockfish думает 2 сек...';
+          document.getElementById('hintBtn').onclick = async () => {
+            if(legalMoves(board,state).length === 0) return;
+            const btn = document.getElementById('hintBtn');
+            btn.disabled = true;
+            statusEl.textContent = 'Stockfish думает...';
+            statusEl.classList.remove('err','check','enemy');
             resultEl.classList.remove('show');
             hintMove = null;
             render();
 
-            askStockfish(toFEN(board,state), 2000, (lines, bestmove) => {
-              const keys = Object.keys(lines).map(Number).sort((a,b)=>a-b);
-              if(!keys.length){
-                if(bestmove && bestmove.startsWith('bestmove ')){
-                  const uci = bestmove.split(' ')[1];
-                  if(uci && uci !== '(none)'){
-                    hintMove = {
-                      from:{r:rankToRow(+uci[1]),c:fileToCol(uci[0])},
-                      to:{r:rankToRow(+uci[3]),c:fileToCol(uci[2])}
-                    };
-                    render();
-                    statusEl.textContent = 'Stockfish: ' + uci;
-                  }
-                }
+            try{
+              const fen = toFEN(board,state);
+              const result = await getStockfishHint(fen);
+
+              if(!result || !result.moves || !result.moves.length){
+                statusEl.textContent = 'Stockfish не ответил. Проверь интернет.';
+                statusEl.classList.add('err');
+                btn.disabled = false;
                 return;
               }
-              const first = lines[keys[0]];
+
+              const first = result.moves[0];
               const evalObj = first.eval;
+
               resultEl.innerHTML = '';
-              keys.slice(0,3).forEach((k,i) => {
-                const l = lines[k];
-                const uci = l.pv[0];
-                const score = l.eval.mate != null
-                  ? (l.eval.mate>0 ? '+M'+l.eval.mate : '-M'+Math.abs(l.eval.mate))
-                  : ((l.eval.cp>=0?'+':'') + (l.eval.cp/100).toFixed(2));
+              result.moves.slice(0,3).forEach((m,i) => {
+                const uci = m.uci;
+                const score = m.eval.mate != null
+                  ? (m.eval.mate>0 ? '+M'+m.eval.mate : '-M'+Math.abs(m.eval.mate))
+                  : ((m.eval.cp>=0?'+':'') + (m.eval.cp/100).toFixed(2));
                 const div = document.createElement('div');
                 div.className = 'line';
                 div.innerHTML = '<span>' + (i+1) + '. ' + uci.slice(0,2) + ' → ' + uci.slice(2,4) + '</span><span class="sc">' + score + '</span>';
@@ -503,15 +475,20 @@ jobs:
                 resultEl.appendChild(div);
               });
               resultEl.classList.add('show');
-              const uci = first.pv[0];
+
               hintMove = {
-                from:{r:rankToRow(+uci[1]),c:fileToCol(uci[0])},
-                to:{r:rankToRow(+uci[3]),c:fileToCol(uci[2])}
+                from:{r:rankToRow(+first.uci[1]),c:fileToCol(first.uci[0])},
+                to:{r:rankToRow(+first.uci[3]),c:fileToCol(first.uci[2])}
               };
               render();
-              statusEl.textContent = 'Stockfish: ' +
+              statusEl.textContent = result.source + ': ' +
                 (evalObj.mate != null ? 'мат ' + evalObj.mate : 'оценка ' + ((evalObj.cp>=0?'+':'') + (evalObj.cp/100).toFixed(2)));
-            });
+            }catch(e){
+              console.error(e);
+              statusEl.textContent = 'Ошибка: ' + e.message;
+              statusEl.classList.add('err');
+            }
+            btn.disabled = false;
           };
 
           function squareToCoord(sq){
@@ -553,29 +530,6 @@ jobs:
           buildBoard();
           render();
           updateStatus();
-
-          // Подключаем stockfish.js динамически как classic script
-          // (Android WebView не любит Worker из file://, но classic script работает)
-          const sfScript = document.createElement('script');
-          sfScript.src = 'stockfish.js';
-          sfScript.onload = () => {
-            // Ждём, пока Stockfish() появится
-            let tries = 0;
-            const wait = setInterval(() => {
-              tries++;
-              if(typeof Stockfish !== 'undefined'){
-                clearInterval(wait);
-                initStockfish();
-              } else if(tries > 50){
-                clearInterval(wait);
-                statusEl.textContent = 'Stockfish не загружен';
-              }
-            }, 100);
-          };
-          sfScript.onerror = () => {
-            statusEl.textContent = 'Ошибка загрузки stockfish.js';
-          };
-          document.head.appendChild(sfScript);
           </script>
           </body>
           </html>
