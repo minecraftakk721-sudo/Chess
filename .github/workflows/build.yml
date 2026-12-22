@@ -54,7 +54,7 @@ jobs:
           android {
               namespace 'com.chess.hint'
               compileSdk 34
-              defaultConfig { applicationId "com.chess.hint"; minSdk 21; targetSdk 34; versionCode 6; versionName "6.0" }
+              defaultConfig { applicationId "com.chess.hint"; minSdk 21; targetSdk 34; versionCode 7; versionName "7.0" }
               compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
           }
           dependencies { implementation 'androidx.appcompat:appcompat:1.6.1' }
@@ -66,12 +66,11 @@ jobs:
               android:width="108dp" android:height="108dp"
               android:viewportWidth="108" android:viewportHeight="108">
               <path android:fillColor="#12141a" android:pathData="M0,0h108v108h-108z"/>
-              <path android:fillColor="#1ac7b6" android:pathData="M54,54m-44,0a44,44 0,1 1,88 0a44,44 0,1 1,-88 0"/>
-              <path android:fillColor="#ffffff" android:pathData="M39,50 L39,58 L43,58 L43,50 Z"/>
-              <path android:fillColor="#ffffff" android:pathData="M39,62 L39,70 L43,70 L43,62 Z"/>
-              <path android:fillColor="#ffffff" android:pathData="M65,50 L65,58 L69,58 L69,50 Z"/>
-              <path android:fillColor="#ffffff" android:pathData="M65,62 L65,70 L69,70 L69,62 Z"/>
-              <path android:fillColor="#ffffff" android:pathData="M52,68 L56,68 L56,70 L52,70 Z"/>
+              <path android:fillColor="#1ac7b6" android:pathData="M54,54m-46,0a46,46 0,1 1,92 0a46,46 0,1 1,-92 0"/>
+              <path android:fillColor="#ffffff" android:pathData="M34,34 L34,74 L40,74 L40,34 Z"/>
+              <path android:fillColor="#ffffff" android:pathData="M34,34 L44,34 L40,42 Z"/>
+              <path android:fillColor="#ffffff" android:pathData="M68,34 L68,74 L74,74 L74,34 Z"/>
+              <path android:fillColor="#ffffff" android:pathData="M68,34 L78,34 L74,42 Z"/>
           </vector>
           EOF
 
@@ -159,6 +158,7 @@ jobs:
           .move-badge.mistake{background:#f2994a;color:#111}
           .move-badge.miss{background:#eb5757;color:#fff}
           .move-badge.blunder{background:#e03e3e;color:#fff}
+          #arrow{position:absolute;inset:0;pointer-events:none;z-index:6}
           button{padding:10px 14px;border:0;border-radius:9px;background:#1c2029;color:#e8eaed;font-weight:600;cursor:pointer;border:1px solid #2f3643}
           button.primary{background:#4a9eff}
           button.primary:disabled{background:#333;color:#666;cursor:default}
@@ -177,7 +177,10 @@ jobs:
           </style>
           </head>
           <body>
-          <div class="boardwrap"><div id="board"></div></div>
+          <div class="boardwrap">
+            <div id="board"></div>
+            <svg id="arrow" viewBox="0 0 8 8" preserveAspectRatio="none"></svg>
+          </div>
           <div class="row">
             <button class="primary" id="hintBtn">Подсказка</button>
             <button id="undoBtn">Отменить</button>
@@ -297,7 +300,6 @@ jobs:
             return rows.join('/')+' '+state.turn+' '+castling+' '+ep+' 0 1';
           }
 
-          /* ---------- STOCKFISH ЧЕРЕЗ ИНТЕРНЕТ ---------- */
           async function getStockfishHint(fen){
             try {
               const url = 'https://lichess.org/api/cloud-eval?fen=' + encodeURIComponent(fen) + '&multiPv=3';
@@ -307,15 +309,12 @@ jobs:
                 if(data && data.pvs && data.pvs.length){
                   return {
                     source: 'Lichess',
-                    moves: data.pvs.map(pv => ({
-                      uci: pv.moves.split(' ')[0],
-                      eval: pv.eval || { cp: 0 }
-                    })),
+                    moves: data.pvs.map(pv => ({ uci: pv.moves.split(' ')[0], eval: pv.eval || { cp: 0 } })),
                     eval: data.eval || { cp: 0 }
                   };
                 }
               }
-            } catch(e) { console.warn('Lichess failed:', e); }
+            } catch(e) { console.warn(e); }
 
             try {
               const url = 'https://stockfish.online/api/s/v2.php?fen=' + encodeURIComponent(fen) + '&depth=12';
@@ -333,36 +332,28 @@ jobs:
                   };
                 }
               }
-            } catch(e) { console.warn('SF online failed:', e); }
+            } catch(e) { console.warn(e); }
             return null;
           }
 
-          /* ---------- ПЕРЕВОД ХОДА В РУССКИЙ ТЕКСТ ---------- */
           function uciToRussian(uci, board){
             if(!uci || uci.length < 4) return uci;
-            const fromR = rankToRow(+uci[1]);
-            const fromC = fileToCol(uci[0]);
-            const toR = rankToRow(+uci[3]);
-            const toC = fileToCol(uci[2]);
+            const fromR = rankToRow(+uci[1]), fromC = fileToCol(uci[0]);
+            const toR = rankToRow(+uci[3]), toC = fileToCol(uci[2]);
             const piece = board[idx(fromR, fromC)];
             if(!piece) return uci;
             const color = piece[0] === 'w' ? 'Белый' : 'Чёрный';
             const type = piece[1];
             const names = {K:'король',Q:'ферзь',R:'ладья',B:'слон',N:'конь',P:'пешка'};
-
             if(type === 'K' && Math.abs(fromC - toC) === 2){
               return toC === 6 ? (color + ': короткая рокировка') : (color + ': длинная рокировка');
             }
-
             const target = board[idx(toR, toC)];
             const cap = target ? ' (съедает ' + names[target[1]] + ')' : '';
             const prom = uci[4] ? ' → превращение в ' + names[uci[4].toUpperCase()] : '';
-            const sqFrom = uci[0] + uci[1];
-            const sqTo = uci[2] + uci[3];
-            return `${color} ${names[type]}: ${sqFrom} → ${sqTo}${cap}${prom}`;
+            return color + ' ' + names[type] + ': ' + uci[0] + uci[1] + ' → ' + uci[2] + uci[3] + cap + prom;
           }
 
-          /* ---------- ОЦЕНКА ХОДА ---------- */
           function classifyMove(evalBefore, evalAfter, isBest){
             if(evalBefore == null || evalAfter == null) return null;
             const diff = evalBefore - evalAfter;
@@ -375,7 +366,6 @@ jobs:
             return { cls:'blunder', sym:'??' };
           }
 
-          /* ---------- UI ---------- */
           let board = startPosition();
           let state = startState();
           let history = [];
@@ -384,13 +374,12 @@ jobs:
           let legalTargets = [];
           let lastMove = null;
           let hintMove = null;
-          let evalBeforeMove = null;
-          let lastEval = null;
 
           const boardEl = document.getElementById('board');
           const statusEl = document.getElementById('status');
           const resultEl = document.getElementById('result');
           const hintTextEl = document.getElementById('hintText');
+          const arrowEl = document.getElementById('arrow');
 
           function visToReal(vr,vc){return{r:flipped?7-vr:vr,c:flipped?7-vc:vc};}
           function realToVis(r,c){return{vr:flipped?7-r:r,vc:flipped?7-c:c};}
@@ -450,9 +439,13 @@ jobs:
               const k = findKing(board,state.turn);
               if(k>=0) highlight(Math.floor(k/8),k%8,'check');
             }
-            // значок оценки на последнем ходе
             if(lastMove && lastMove.badge){
               addBadge(lastMove.to.r, lastMove.to.c, lastMove.badge.cls, lastMove.badge.sym);
+            }
+            if(hintMove){
+              drawArrow(hintMove.from, hintMove.to);
+            } else {
+              arrowEl.innerHTML = '';
             }
           }
 
@@ -496,12 +489,11 @@ jobs:
             const {board:nb, state:ns} = makeMove(board,mv,state);
             board = nb; state = ns;
             lastMove = {from:mv.from, to:mv.to, badge:null};
-            selectedSq = null; legalTargets = [];
+            selectedSq = null; legalTargets = []; hintMove = null;
             resultEl.classList.remove('show');
             render();
             updateStatus();
 
-            // Оценка хода (если есть сеть)
             try {
               const r1 = await getStockfishHint(beforeFen);
               const r2 = await getStockfishHint(toFEN(board,state));
@@ -509,13 +501,10 @@ jobs:
                 const evalBefore = r1.eval.cp != null ? r1.eval.cp/100 : (r1.eval.mate>0?10:-10);
                 const evalAfter = r2.eval.cp != null ? r2.eval.cp/100 : (r2.eval.mate>0?10:-10);
                 const bestBefore = r1.moves[0].uci;
-                const played = mv.from && colToFile(mv.from.c) + rowToRank(mv.from.r) + colToFile(mv.to.c) + rowToRank(mv.to.r);
+                const played = colToFile(mv.from.c) + rowToRank(mv.from.r) + colToFile(mv.to.c) + rowToRank(mv.to.r);
                 const isBest = played === bestBefore;
                 const badge = classifyMove(evalBefore, evalAfter, isBest);
-                if(badge){
-                  lastMove.badge = badge;
-                  render();
-                }
+                if(badge){ lastMove.badge = badge; render(); }
               }
             } catch(e) { console.warn(e); }
           }
@@ -528,9 +517,7 @@ jobs:
                 const winner = state.turn==='w' ? 'чёрные' : 'белые';
                 statusEl.textContent = 'Мат! Победа: ' + winner;
                 statusEl.classList.add('check');
-              } else {
-                statusEl.textContent = 'Пат — ничья';
-              }
+              } else statusEl.textContent = 'Пат — ничья';
               return;
             }
             const turn = state.turn==='w' ? 'белые' : 'чёрные';
@@ -543,6 +530,24 @@ jobs:
             if(state.turn === 'b') statusEl.classList.add('enemy');
           }
 
+          function squareToCoord(sq){
+            const {vr,vc} = realToVis(sq.r,sq.c);
+            return [vc+0.5, vr+0.5];
+          }
+          function drawArrow(from,to){
+            const [x1,y1] = squareToCoord(from);
+            const [x2,y2] = squareToCoord(to);
+            const dx = x2-x1, dy = y2-y1, len = Math.hypot(dx,dy);
+            if(len < 0.01) return;
+            const ux = dx/len, uy = dy/len;
+            const sx = x1+ux*0.38, sy = y1+uy*0.38;
+            const ex = x2-ux*0.42, ey = y2-uy*0.42;
+            arrowEl.innerHTML =
+              '<defs><marker id="ah" markerWidth="5" markerHeight="5" refX="3.5" refY="2.5" orient="auto">' +
+              '<path d="M0,0 L5,2.5 L0,5 Z" fill="#ff9c4a"/></marker></defs>' +
+              '<line x1="'+sx+'" y1="'+sy+'" x2="'+ex+'" y2="'+ey+'" stroke="#ff9c4a" stroke-width="0.10" marker-end="url(#ah)" opacity="0.95"/>';
+          }
+
           document.getElementById('hintBtn').onclick = async () => {
             if(legalMoves(board,state).length === 0) return;
             const btn = document.getElementById('hintBtn');
@@ -550,6 +555,8 @@ jobs:
             hintTextEl.textContent = 'Думаю...';
             statusEl.textContent = '';
             resultEl.classList.remove('show');
+            hintMove = null;
+            render();
 
             try{
               const fen = toFEN(board,state);
@@ -559,15 +566,13 @@ jobs:
                 btn.disabled = false;
                 return;
               }
-
               const first = result.moves[0];
-              const text = uciToRussian(first.uci, board);
-              hintTextEl.textContent = text;
-
-              const evalObj = first.eval;
-              const evalStr = evalObj.mate != null
-                ? (evalObj.mate>0 ? 'мат +' : 'мат -') + Math.abs(evalObj.mate)
-                : ((evalObj.cp>=0?'+':'') + (evalObj.cp/100).toFixed(2));
+              hintTextEl.textContent = uciToRussian(first.uci, board);
+              hintMove = {
+                from: { r: rankToRow(+first.uci[1]), c: fileToCol(first.uci[0]) },
+                to:   { r: rankToRow(+first.uci[3]), c: fileToCol(first.uci[2]) }
+              };
+              render();
 
               resultEl.innerHTML = '';
               result.moves.slice(0,3).forEach((m,i) => {
@@ -575,10 +580,19 @@ jobs:
                 div.className = 'line';
                 div.innerHTML = '<span>' + (i+1) + '. ' + uciToRussian(m.uci, board) + '</span><span class="sc">' +
                   (m.eval.mate != null ? ('M' + m.eval.mate) : ((m.eval.cp>=0?'+':'') + (m.eval.cp/100).toFixed(2))) + '</span>';
+                div.addEventListener('click', () => {
+                  hintMove = {
+                    from: { r: rankToRow(+m.uci[1]), c: fileToCol(m.uci[0]) },
+                    to:   { r: rankToRow(+m.uci[3]), c: fileToCol(m.uci[2]) }
+                  };
+                  render();
+                });
                 resultEl.appendChild(div);
               });
               resultEl.classList.add('show');
-              statusEl.textContent = result.source + ': ' + evalStr;
+              statusEl.textContent = result.source + ': ' +
+                (first.eval.mate != null ? ('мат ' + first.eval.mate) :
+                  'оценка ' + ((first.eval.cp>=0?'+':'') + (first.eval.cp/100).toFixed(2)));
             }catch(e){
               console.error(e);
               hintTextEl.textContent = 'Ошибка: ' + e.message;
@@ -590,7 +604,7 @@ jobs:
             if(!history.length) return;
             const h = history.pop();
             board = h.board; state = h.state; lastMove = h.lastMove;
-            selectedSq = null; legalTargets = [];
+            selectedSq = null; legalTargets = []; hintMove = null;
             hintTextEl.textContent = '';
             resultEl.classList.remove('show');
             render(); updateStatus();
@@ -599,7 +613,7 @@ jobs:
           document.getElementById('newBtn').onclick = () => {
             board = startPosition(); state = startState();
             history = []; selectedSq = null; legalTargets = [];
-            lastMove = null;
+            lastMove = null; hintMove = null;
             hintTextEl.textContent = '';
             resultEl.classList.remove('show');
             render(); updateStatus();
