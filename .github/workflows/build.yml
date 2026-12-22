@@ -16,7 +16,10 @@ jobs:
           distribution: 'temurin'
           java-version: '17'
 
-      - uses: android-actions/setup-android@v3
+      - name: Setup Android SDK
+        run: |
+          yes | sdkmanager --licenses > /dev/null 2>&1 || true
+          sdkmanager "platforms;android-34" "build-tools;34.0.0" "platform-tools"
 
       - uses: gradle/actions/setup-gradle@v3
         with:
@@ -26,7 +29,6 @@ jobs:
         run: |
           mkdir -p app/src/main/java/com/chess/hint
           mkdir -p app/src/main/assets
-          mkdir -p app/src/main/res/values
 
           cat > settings.gradle << 'EOF'
           pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
