@@ -53,7 +53,7 @@ jobs:
           android {
               namespace 'com.chess.hint'
               compileSdk 34
-              defaultConfig { applicationId "com.chess.hint"; minSdk 21; targetSdk 34; versionCode 2; versionName "2.0" }
+              defaultConfig { applicationId "com.chess.hint"; minSdk 21; targetSdk 34; versionCode 3; versionName "3.0" }
               compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
           }
           dependencies { implementation 'androidx.appcompat:appcompat:1.6.1' }
@@ -97,7 +97,8 @@ jobs:
           }
           EOF
 
-          curl -L -o app/src/main/assets/stockfish.js "https://cdn.jsdelivr.net/npm/stockfish.js@10.0.2/stockfish.js"
+          curl -L -o app/src/main/assets/stockfish.js "https://cdn.jsdelivr.net/npm/stockfish@19.0.2/src/stockfish-19-lite-single.js"
+          curl -L -o app/src/main/assets/stockfish.wasm "https://cdn.jsdelivr.net/npm/stockfish@19.0.2/src/stockfish-19-lite-single.wasm"
           ls -lh app/src/main/assets/
 
       - name: Create index.html
@@ -150,7 +151,6 @@ jobs:
           <div id="status">Загрузка Stockfish...</div>
           <div id="result"></div>
 
-          <script src="stockfish.js"></script>
           <script>
           const FILES='abcdefgh';
           const GLYPH={wK:'♔',wQ:'♕',wR:'♖',wB:'♗',wN:'♘',wP:'♙',bK:'♚',bQ:'♛',bR:'♜',bB:'♝',bN:'♞',bP:'♟'};
@@ -260,7 +260,7 @@ jobs:
             return rows.join('/')+' '+state.turn+' '+castling+' '+ep+' 0 1';
           }
 
-          /* ---------- STOCKFISH напрямую (без Worker) ---------- */
+          /* ---------- STOCKFISH ---------- */
           let sf = null;
           let sfReady = false;
           let sfLines = {};
@@ -271,7 +271,6 @@ jobs:
             try{
               if(typeof Stockfish === 'undefined'){
                 statusEl.textContent = 'Stockfish не загружен';
-                console.error('Stockfish global not defined');
                 return;
               }
               Stockfish().then(engine => {
@@ -280,7 +279,7 @@ jobs:
                 sf.postMessage('uci');
                 sf.postMessage('isready');
               }).catch(e => {
-                console.error('SF init error', e);
+                console.error(e);
                 statusEl.textContent = 'Ошибка Stockfish';
               });
             }catch(e){
@@ -331,7 +330,7 @@ jobs:
             }, ms + 2000);
           }
 
-          /* ---------- СОСТОЯНИЕ / ИНТЕРФЕЙС ---------- */
+          /* ---------- UI ---------- */
           let board = startPosition();
           let state = startState();
           let history = [];
@@ -458,7 +457,6 @@ jobs:
             if(state.turn === 'b') statusEl.classList.add('enemy');
           }
 
-          /* ---------- ПОДСКАЗКА (Stockfish) ---------- */
           document.getElementById('hintBtn').onclick = () => {
             if(legalMoves(board,state).length === 0){ return; }
             if(!sf){ return; }
@@ -555,7 +553,29 @@ jobs:
           buildBoard();
           render();
           updateStatus();
-          initStockfish();
+
+          // Подключаем stockfish.js динамически как classic script
+          // (Android WebView не любит Worker из file://, но classic script работает)
+          const sfScript = document.createElement('script');
+          sfScript.src = 'stockfish.js';
+          sfScript.onload = () => {
+            // Ждём, пока Stockfish() появится
+            let tries = 0;
+            const wait = setInterval(() => {
+              tries++;
+              if(typeof Stockfish !== 'undefined'){
+                clearInterval(wait);
+                initStockfish();
+              } else if(tries > 50){
+                clearInterval(wait);
+                statusEl.textContent = 'Stockfish не загружен';
+              }
+            }, 100);
+          };
+          sfScript.onerror = () => {
+            statusEl.textContent = 'Ошибка загрузки stockfish.js';
+          };
+          document.head.appendChild(sfScript);
           </script>
           </body>
           </html>
