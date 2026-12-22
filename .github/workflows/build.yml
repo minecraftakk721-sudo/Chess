@@ -53,7 +53,7 @@ jobs:
           android {
               namespace 'com.chess.hint'
               compileSdk 34
-              defaultConfig { applicationId "com.chess.hint"; minSdk 21; targetSdk 34; versionCode 1; versionName "1.0" }
+              defaultConfig { applicationId "com.chess.hint"; minSdk 21; targetSdk 34; versionCode 2; versionName "2.0" }
               compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
           }
           dependencies { implementation 'androidx.appcompat:appcompat:1.6.1' }
@@ -62,7 +62,7 @@ jobs:
           cat > app/src/main/AndroidManifest.xml << 'EOF'
           <?xml version="1.0" encoding="utf-8"?>
           <manifest xmlns:android="http://schemas.android.com/apk/res/android">
-              <application android:label="Chess Stockfish" android:theme="@style/Theme.AppCompat.NoActionBar" android:hardwareAccelerated="true">
+              <application android:label="Chess Hint" android:theme="@style/Theme.AppCompat.NoActionBar" android:hardwareAccelerated="true">
                   <activity android:name=".MainActivity" android:exported="true" android:screenOrientation="portrait" android:configChanges="orientation|screenSize|keyboardHidden">
                       <intent-filter>
                           <action android:name="android.intent.action.MAIN" />
@@ -89,6 +89,7 @@ jobs:
                   s.setDomStorageEnabled(true);
                   s.setAllowFileAccess(true);
                   s.setAllowContentAccess(true);
+                  s.setMediaPlaybackRequiresUserGesture(false);
                   wv.setWebViewClient(new WebViewClient());
                   wv.loadUrl("file:///android_asset/index.html");
                   setContentView(wv);
@@ -97,6 +98,7 @@ jobs:
           EOF
 
           curl -L -o app/src/main/assets/stockfish.js "https://cdn.jsdelivr.net/npm/stockfish.js@10.0.2/stockfish.js"
+          ls -lh app/src/main/assets/
 
       - name: Create index.html
         run: |
@@ -106,7 +108,7 @@ jobs:
           <head>
           <meta charset="utf-8">
           <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1">
-          <title>Chess Stockfish</title>
+          <title>Шахматы Подсказка</title>
           <style>
           *{box-sizing:border-box}
           body{margin:0;background:#12141a;color:#e8eaed;font-family:system-ui;display:flex;flex-direction:column;align-items:center;padding:8px;gap:8px;min-height:100vh}
@@ -125,7 +127,9 @@ jobs:
           button{padding:10px 14px;border:0;border-radius:9px;background:#1c2029;color:#e8eaed;font-weight:600;cursor:pointer;border:1px solid #2f3643}
           button.primary{background:#4a9eff}
           .row{display:flex;gap:6px;flex-wrap:wrap;justify-content:center}
-          #status{font-size:14px;color:#8b93a1;min-height:20px;text-align:center;font-weight:600}
+          #status{font-size:15px;color:#3ddc84;min-height:22px;text-align:center;font-weight:700}
+          #status.enemy{color:#ffb84a}
+          #status.check{color:#ff5c5c}
           #arrow{position:absolute;inset:0;pointer-events:none;z-index:6}
           #result{width:min(96vw,460px);background:#1c2029;border-radius:12px;padding:10px;border:1px solid #2f3643;display:none}
           #result.show{display:block}
@@ -138,13 +142,14 @@ jobs:
           <body>
           <div class="boardwrap"><div id="board"></div><svg id="arrow" viewBox="0 0 8 8" preserveAspectRatio="none"></svg></div>
           <div class="row">
-            <button class="primary" id="hintBtn">Hint</button>
-            <button id="undoBtn">Undo</button>
-            <button id="newBtn">New</button>
-            <button id="flipBtn">Flip</button>
+            <button class="primary" id="hintBtn">Подсказка</button>
+            <button id="undoBtn">Отменить</button>
+            <button id="newBtn">Новая</button>
+            <button id="flipBtn">⇅</button>
           </div>
-          <div id="status">Loading Stockfish...</div>
+          <div id="status">Загрузка Stockfish...</div>
           <div id="result"></div>
+
           <script src="stockfish.js"></script>
           <script>
           const FILES='abcdefgh';
@@ -156,12 +161,22 @@ jobs:
           const KING=[[-1,-1],[-1,0],[-1,1],[0,-1],[0,1],[1,-1],[1,0],[1,1]];
           const DIAG=[[-1,-1],[-1,1],[1,-1],[1,1]];
           const ORTHO=[[-1,0],[1,0],[0,-1],[0,1]];
-          function startPosition(){const b=Array(64).fill(null);const back=['R','N','B','Q','K','B','N','R'];for(let c=0;c<8;c++){b[idx(0,c)]='b'+back[c];b[idx(1,c)]='bP';b[idx(6,c)]='wP';b[idx(7,c)]='w'+back[c];}return b;}
+
+          function startPosition(){
+            const b=Array(64).fill(null);
+            const back=['R','N','B','Q','K','B','N','R'];
+            for(let c=0;c<8;c++){b[idx(0,c)]='b'+back[c];b[idx(1,c)]='bP';b[idx(6,c)]='wP';b[idx(7,c)]='w'+back[c];}
+            return b;
+          }
           function startState(){return{turn:'w',ep:null,castling:{wK:true,wQ:true,bK:true,bQ:true}};}
           function findKing(board,color){for(let i=0;i<64;i++)if(board[i]===color+'K')return i;return -1;}
+
           function isAttacked(board,r,c,by){
             const dir=by==='w'?1:-1;
-            if(r+dir>=0&&r+dir<8){if(c-1>=0&&board[idx(r+dir,c-1)]===by+'P')return true;if(c+1<8&&board[idx(r+dir,c+1)]===by+'P')return true;}
+            if(r+dir>=0&&r+dir<8){
+              if(c-1>=0&&board[idx(r+dir,c-1)]===by+'P')return true;
+              if(c+1<8&&board[idx(r+dir,c+1)]===by+'P')return true;
+            }
             for(const[dr,dc]of KNIGHT){const rr=r+dr,cc=c+dc;if(rr>=0&&rr<8&&cc>=0&&cc<8&&board[idx(rr,cc)]===by+'N')return true;}
             for(const[dr,dc]of KING){const rr=r+dr,cc=c+dc;if(rr>=0&&rr<8&&cc>=0&&cc<8&&board[idx(rr,cc)]===by+'K')return true;}
             for(const[dr,dc]of DIAG){let rr=r+dr,cc=c+dc;while(rr>=0&&rr<8&&cc>=0&&cc<8){const p=board[idx(rr,cc)];if(p){if(p[0]===by&&(p[1]==='B'||p[1]==='Q'))return true;break;}rr+=dr;cc+=dc;}}
@@ -169,14 +184,24 @@ jobs:
             return false;
           }
           function inCheck(board,color){const k=findKing(board,color);if(k<0)return false;return isAttacked(board,Math.floor(k/8),k%8,color==='w'?'b':'w');}
+
           function pseudoMoves(board,r,c,state){
             const p=board[idx(r,c)];if(!p)return[];
             const color=p[0],type=p[1],moves=[];
             if(type==='P'){
               const dir=color==='w'?-1:1,startRow=color==='w'?6:1,promRow=color==='w'?0:7;
               let rr=r+dir;
-              if(rr>=0&&rr<8&&!board[idx(rr,c)]){moves.push({from:{r,c},to:{r:rr,c},promotion:rr===promRow?'Q':null});if(r===startRow&&!board[idx(r+2*dir,c)])moves.push({from:{r,c},to:{r:r+2*dir,c},double:true});}
-              for(const dc of[-1,1]){const cc=c+dc;if(rr<0||rr>=8||cc<0||cc>=8)continue;const t=board[idx(rr,cc)];if(t&&t[0]!==color)moves.push({from:{r,c},to:{r:rr,c:cc},promotion:rr===promRow?'Q':null});if(state.ep&&state.ep.r===rr&&state.ep.c===cc)moves.push({from:{r,c},to:{r:rr,c:cc},ep:true});}
+              if(rr>=0&&rr<8&&!board[idx(rr,c)]){
+                moves.push({from:{r,c},to:{r:rr,c},promotion:rr===promRow?'Q':null});
+                if(r===startRow&&!board[idx(r+2*dir,c)])moves.push({from:{r,c},to:{r:r+2*dir,c},double:true});
+              }
+              for(const dc of[-1,1]){
+                const cc=c+dc;
+                if(rr<0||rr>=8||cc<0||cc>=8)continue;
+                const t=board[idx(rr,cc)];
+                if(t&&t[0]!==color)moves.push({from:{r,c},to:{r:rr,c:cc},promotion:rr===promRow?'Q':null});
+                if(state.ep&&state.ep.r===rr&&state.ep.c===cc)moves.push({from:{r,c},to:{r:rr,c:cc},ep:true});
+              }
               return moves;
             }
             if(type==='N'){for(const[dr,dc]of KNIGHT){const rr=r+dr,cc=c+dc;if(rr<0||rr>=8||cc<0||cc>=8)continue;const t=board[idx(rr,cc)];if(t&&t[0]===color)continue;moves.push({from:{r,c},to:{r:rr,c:cc}});}return moves;}
@@ -187,14 +212,18 @@ jobs:
             }
             if(type==='K'){
               for(const[dr,dc]of KING){const rr=r+dr,cc=c+dc;if(rr<0||rr>=8||cc<0||cc>=8)continue;const t=board[idx(rr,cc)];if(t&&t[0]===color)continue;moves.push({from:{r,c},to:{r:rr,c:cc}});}
-              if(state.castling){const opp=color==='w'?'b':'w',row=color==='w'?7:0;if(r===row&&c===4){
-                if(state.castling[color+'K']&&!board[idx(row,5)]&&!board[idx(row,6)]&&board[idx(row,7)]===color+'R'&&!isAttacked(board,row,4,opp)&&!isAttacked(board,row,5,opp)&&!isAttacked(board,row,6,opp))moves.push({from:{r,c},to:{r:row,c:6},castle:'K'});
-                if(state.castling[color+'Q']&&!board[idx(row,3)]&&!board[idx(row,2)]&&!board[idx(row,1)]&&board[idx(row,0)]===color+'R'&&!isAttacked(board,row,4,opp)&&!isAttacked(board,row,3,opp)&&!isAttacked(board,row,2,opp))moves.push({from:{r,c},to:{r:row,c:2},castle:'Q'});
-              }}
+              if(state.castling){
+                const opp=color==='w'?'b':'w',row=color==='w'?7:0;
+                if(r===row&&c===4){
+                  if(state.castling[color+'K']&&!board[idx(row,5)]&&!board[idx(row,6)]&&board[idx(row,7)]===color+'R'&&!isAttacked(board,row,4,opp)&&!isAttacked(board,row,5,opp)&&!isAttacked(board,row,6,opp))moves.push({from:{r,c},to:{r:row,c:6},castle:'K'});
+                  if(state.castling[color+'Q']&&!board[idx(row,3)]&&!board[idx(row,2)]&&!board[idx(row,1)]&&board[idx(row,0)]===color+'R'&&!isAttacked(board,row,4,opp)&&!isAttacked(board,row,3,opp)&&!isAttacked(board,row,2,opp))moves.push({from:{r,c},to:{r:row,c:2},castle:'Q'});
+                }
+              }
               return moves;
             }
             return moves;
           }
+
           function makeMove(board,move,state){
             const b=board.slice(),s={turn:state.turn==='w'?'b':'w',ep:null,castling:{...state.castling}};
             const p=b[idx(move.from.r,move.from.c)],color=p[0],type=p[1],target=b[idx(move.to.r,move.to.c)];
@@ -208,6 +237,7 @@ jobs:
             if(type==='P'&&move.double)s.ep={r:(move.from.r+move.to.r)/2,c:move.from.c};
             return{board:b,state:s};
           }
+
           function legalMoves(board,state){
             const color=state.turn,opp=color==='w'?'b':'w',out=[],kingPos=findKing(board,color);
             for(let r=0;r<8;r++)for(let c=0;c<8;c++){
@@ -221,6 +251,7 @@ jobs:
             }
             return out;
           }
+
           function toFEN(board,state){
             let rows=[];
             for(let r=0;r<8;r++){let s='',empty=0;for(let c=0;c<8;c++){const p=board[idx(r,c)];if(!p)empty++;else{if(empty){s+=empty;empty=0;}s+=p[0]==='w'?p[1].toUpperCase():p[1].toLowerCase();}}if(empty)s+=empty;rows.push(s);}
@@ -228,147 +259,303 @@ jobs:
             const ep=state.ep?(colToFile(state.ep.c)+rowToRank(state.ep.r)):'-';
             return rows.join('/')+' '+state.turn+' '+castling+' '+ep+' 0 1';
           }
-          let stockfish=null,sfReady=false,sfLines={},sfCallback=null,sfThinking=false,sfTimeout=null;
+
+          /* ---------- STOCKFISH напрямую (без Worker) ---------- */
+          let sf = null;
+          let sfReady = false;
+          let sfLines = {};
+          let sfCallback = null;
+          let sfTimeout = null;
+
           function initStockfish(){
             try{
-              stockfish=new Worker('stockfish.js');
-              stockfish.onmessage=e=>{
-                const msg=typeof e.data==='string'?e.data:'';
-                if((msg==='readyok'||msg==='uciok')&&!sfReady){sfReady=true;updateStatus();}
-                if(msg.startsWith('info')&&msg.includes('multipv')){
-                  const mpv=msg.match(/multipv (\d+)/),cp=msg.match(/score cp (-?\d+)/),mate=msg.match(/score mate (-?\d+)/),pv=msg.match(/ pv (.+)$/);
-                  if(mpv&&pv)sfLines[+mpv[1]]={eval:mate?{mate:+mate[1]}:{cp:+(cp?cp[1]:0)},pv:pv[1].trim().split(' ')};
-                }
-                if(msg.startsWith('bestmove')){clearTimeout(sfTimeout);sfThinking=false;if(sfCallback){const cb=sfCallback;sfCallback=null;cb(sfLines,msg);}}
-              };
-              stockfish.onerror=e=>{console.error(e);};
-              stockfish.postMessage('uci');stockfish.postMessage('isready');
-            }catch(e){console.error(e);}
+              if(typeof Stockfish === 'undefined'){
+                statusEl.textContent = 'Stockfish не загружен';
+                console.error('Stockfish global not defined');
+                return;
+              }
+              Stockfish().then(engine => {
+                sf = engine;
+                sf.addMessageListener(line => onSFMessage(line));
+                sf.postMessage('uci');
+                sf.postMessage('isready');
+              }).catch(e => {
+                console.error('SF init error', e);
+                statusEl.textContent = 'Ошибка Stockfish';
+              });
+            }catch(e){
+              console.error(e);
+              statusEl.textContent = 'Ошибка запуска Stockfish';
+            }
           }
-          function askStockfish(fen,ms,cb){
-            if(!stockfish||!sfReady){cb(null,null);return;}
-            sfLines={};sfThinking=true;sfCallback=cb;
-            stockfish.postMessage('setoption name MultiPV value 3');
-            stockfish.postMessage('position fen '+fen);
-            stockfish.postMessage('go movetime '+ms);
-            sfTimeout=setTimeout(()=>{if(sfThinking){stockfish.postMessage('stop');sfThinking=false;if(sfCallback){const c=sfCallback;sfCallback=null;c(sfLines,'');}}},ms+2000);
+
+          function onSFMessage(msg){
+            if(!msg) return;
+            if(msg.includes('uciok') || msg.includes('readyok')){
+              if(!sfReady){ sfReady = true; updateStatus(); }
+            }
+            if(msg.startsWith('info') && msg.includes('multipv')){
+              const mpv = msg.match(/multipv (\d+)/);
+              const cp = msg.match(/score cp (-?\d+)/);
+              const mate = msg.match(/score mate (-?\d+)/);
+              const pv = msg.match(/ pv (.+)$/);
+              if(mpv && pv){
+                sfLines[+mpv[1]] = {
+                  eval: mate ? {mate:+mate[1]} : {cp:+(cp?cp[1]:0)},
+                  pv: pv[1].trim().split(' ')
+                };
+              }
+            }
+            if(msg.startsWith('bestmove')){
+              clearTimeout(sfTimeout);
+              if(sfCallback){
+                const cb = sfCallback; sfCallback = null;
+                cb(sfLines, msg);
+              }
+            }
           }
-          let board=startPosition(),state=startState(),history=[],flipped=false,selectedSq=null,legalTargets=[],lastMove=null,hintMove=null,aiEnabled=true,aiThinking=false;
-          const boardEl=document.getElementById('board'),arrowEl=document.getElementById('arrow'),statusEl=document.getElementById('status'),resultEl=document.getElementById('result');
+
+          function askStockfish(fen, ms, cb){
+            if(!sf){ cb(null, null); return; }
+            sfLines = {};
+            sfCallback = cb;
+            sf.postMessage('setoption name MultiPV value 3');
+            sf.postMessage('position fen ' + fen);
+            sf.postMessage('go movetime ' + ms);
+            sfTimeout = setTimeout(() => {
+              if(sfCallback){
+                sf.postMessage('stop');
+                const c = sfCallback; sfCallback = null;
+                c(sfLines, '');
+              }
+            }, ms + 2000);
+          }
+
+          /* ---------- СОСТОЯНИЕ / ИНТЕРФЕЙС ---------- */
+          let board = startPosition();
+          let state = startState();
+          let history = [];
+          let flipped = false;
+          let selectedSq = null;
+          let legalTargets = [];
+          let lastMove = null;
+          let hintMove = null;
+
+          const boardEl = document.getElementById('board');
+          const arrowEl = document.getElementById('arrow');
+          const statusEl = document.getElementById('status');
+          const resultEl = document.getElementById('result');
+
           function visToReal(vr,vc){return{r:flipped?7-vr:vr,c:flipped?7-vc:vc};}
           function realToVis(r,c){return{vr:flipped?7-r:r,vc:flipped?7-c:c};}
+
           function buildBoard(){
-            boardEl.innerHTML='';
-            for(let vr=0;vr<8;vr++)for(let vc=0;vc<8;vc++){
-              const sq=document.createElement('div');sq.className='sq '+((vr+vc)%2===0?'light':'dark');
-              sq.addEventListener('click',()=>onSquareClick(vr,vc));
+            boardEl.innerHTML = '';
+            for(let vr=0;vr<8;vr++) for(let vc=0;vc<8;vc++){
+              const sq = document.createElement('div');
+              sq.className = 'sq ' + ((vr+vc)%2===0?'light':'dark');
+              sq.addEventListener('click', () => onSquareClick(vr,vc));
               boardEl.appendChild(sq);
             }
           }
+
           function render(){
-            const squares=boardEl.children;
-            for(let vr=0;vr<8;vr++)for(let vc=0;vc<8;vc++){
-              const sqEl=squares[idx(vr,vc)];if(!sqEl)continue;
+            const squares = boardEl.children;
+            for(let vr=0;vr<8;vr++) for(let vc=0;vc<8;vc++){
+              const sqEl = squares[idx(vr,vc)]; if(!sqEl) continue;
               sqEl.querySelectorAll('span.piece-span').forEach(e=>e.remove());
               sqEl.classList.remove('selected','legal','capture','last-from','last-to','check','hint-from','hint-to');
-              const{r,c}=visToReal(vr,vc),p=board[idx(r,c)];
-              if(p){const sp=document.createElement('span');sp.className='piece-span '+(p[0]==='w'?'pw':'pb');sp.textContent=GLYPH[p];sqEl.appendChild(sp);}
+              const {r,c} = visToReal(vr,vc);
+              const p = board[idx(r,c)];
+              if(p){
+                const sp = document.createElement('span');
+                sp.className = 'piece-span ' + (p[0]==='w'?'pw':'pb');
+                sp.textContent = GLYPH[p];
+                sqEl.appendChild(sp);
+              }
             }
-            if(selectedSq){highlight(selectedSq.r,selectedSq.c,'selected');for(const t of legalTargets)highlight(t.to.r,t.to.c,board[idx(t.to.r,t.to.c)]?'capture':'legal');}
-            if(lastMove){highlight(lastMove.from.r,lastMove.from.c,'last-from');highlight(lastMove.to.r,lastMove.to.c,'last-to');}
-            if(inCheck(board,state.turn)){const k=findKing(board,state.turn);if(k>=0)highlight(Math.floor(k/8),k%8,'check');}
-            if(hintMove){highlight(hintMove.from.r,hintMove.from.c,'hint-from');highlight(hintMove.to.r,hintMove.to.c,'hint-to');drawArrow(hintMove.from,hintMove.to);}else arrowEl.innerHTML='';
+            if(selectedSq){
+              highlight(selectedSq.r,selectedSq.c,'selected');
+              for(const t of legalTargets) highlight(t.to.r,t.to.c,board[idx(t.to.r,t.to.c)]?'capture':'legal');
+            }
+            if(lastMove){
+              highlight(lastMove.from.r,lastMove.from.c,'last-from');
+              highlight(lastMove.to.r,lastMove.to.c,'last-to');
+            }
+            if(inCheck(board,state.turn)){
+              const k = findKing(board,state.turn);
+              if(k>=0) highlight(Math.floor(k/8),k%8,'check');
+            }
+            if(hintMove){
+              highlight(hintMove.from.r,hintMove.from.c,'hint-from');
+              highlight(hintMove.to.r,hintMove.to.c,'hint-to');
+              drawArrow(hintMove.from,hintMove.to);
+            } else {
+              arrowEl.innerHTML = '';
+            }
           }
-          function highlight(r,c,cls){const{vr,vc}=realToVis(r,c);const el=boardEl.children[idx(vr,vc)];if(el)el.classList.add(cls);}
+
+          function highlight(r,c,cls){
+            const {vr,vc} = realToVis(r,c);
+            const el = boardEl.children[idx(vr,vc)];
+            if(el) el.classList.add(cls);
+          }
+
           function onSquareClick(vr,vc){
-            if(aiThinking)return;
-            if(legalMoves(board,state).length===0)return;
-            const{r,c}=visToReal(vr,vc);
-            if(selectedSq){const t=legalTargets.find(t=>t.to.r===r&&t.to.c===c);if(t){performMove(t);return;}}
-            const p=board[idx(r,c)],userColor=aiEnabled?'w':state.turn;
-            if(p&&p[0]===state.turn&&p[0]===userColor){
-              selectedSq={r,c};legalTargets=legalMoves(board,state).filter(m=>m.from.r===r&&m.from.c===c);hintMove=null;render();return;
+            if(legalMoves(board,state).length === 0) return;
+            const {r,c} = visToReal(vr,vc);
+            if(selectedSq){
+              const t = legalTargets.find(t => t.to.r===r && t.to.c===c);
+              if(t){ performMove(t); return; }
             }
-            if(selectedSq){selectedSq=null;legalTargets=[];render();}
-          }
-          function performMove(mv){
-            history.push({board:board.slice(),state:{...state,castling:{...state.castling}},lastMove});
-            const{board:nb,state:ns}=makeMove(board,mv,state);board=nb;state=ns;
-            lastMove={from:mv.from,to:mv.to};selectedSq=null;legalTargets=[];hintMove=null;
-            resultEl.classList.remove('show');render();updateStatus();
-            if(legalMoves(board,state).length===0)return;
-            if(aiEnabled&&state.turn==='b'&&!aiThinking){aiThinking=true;updateStatus();setTimeout(aiMove,100);}
-          }
-          function aiMove(){
-            if(!stockfish||!sfReady){aiThinking=false;updateStatus();return;}
-            askStockfish(toFEN(board,state),1000,(lines,bestmove)=>{
-              try{
-                let uci=null;const keys=Object.keys(lines).map(Number).sort((a,b)=>a-b);
-                if(keys.length&&lines[keys[0]].pv.length)uci=lines[keys[0]].pv[0];
-                else if(bestmove&&bestmove.startsWith('bestmove '))uci=bestmove.split(' ')[1];
-                if(uci&&uci!=='(none)'){
-                  const from={r:rankToRow(+uci[1]),c:fileToCol(uci[0])},to={r:rankToRow(+uci[3]),c:fileToCol(uci[2])};
-                  const all=legalMoves(board,state);
-                  const mv=all.find(m=>m.from.r===from.r&&m.from.c===from.c&&m.to.r===to.r&&m.to.c===to.c);
-                  if(mv){const{board:nb,state:ns}=makeMove(board,mv,state);board=nb;state=ns;lastMove={from:mv.from,to:mv.to};hintMove=null;selectedSq=null;legalTargets=[];render();}
-                }
-              }catch(e){}
-              aiThinking=false;updateStatus();
-            });
-          }
-          function updateStatus(){
-            statusEl.classList.remove('your','enemy','check');
-            const moves=legalMoves(board,state);
-            if(moves.length===0){
-              if(inCheck(board,state.turn))statusEl.textContent='Checkmate';
-              else statusEl.textContent='Draw';
+            const p = board[idx(r,c)];
+            if(p && p[0]===state.turn){
+              selectedSq = {r,c};
+              legalTargets = legalMoves(board,state).filter(m => m.from.r===r && m.from.c===c);
+              hintMove = null;
+              render();
               return;
             }
-            if(!sfReady){statusEl.textContent='Loading Stockfish...';return;}
-            if(aiThinking){statusEl.textContent='AI thinking...';return;}
-            if(inCheck(board,state.turn)){statusEl.textContent='Check!';return;}
-            statusEl.textContent=state.turn==='w'?'Your move (white)':'AI move (black)';
+            if(selectedSq){ selectedSq=null; legalTargets=[]; render(); }
           }
-          document.getElementById('hintBtn').onclick=()=>{
-            if(legalMoves(board,state).length===0)return;
-            if(aiThinking||!sfReady)return;
-            statusEl.textContent='Stockfish 2 sec...';
-            resultEl.classList.remove('show');hintMove=null;render();
-            askStockfish(toFEN(board,state),2000,(lines,bestmove)=>{
-              const keys=Object.keys(lines).map(Number).sort((a,b)=>a-b);
-              if(!keys.length)return;
-              const first=lines[keys[0]];const evalObj=first.eval;
-              resultEl.innerHTML='';
-              keys.slice(0,3).forEach((k,i)=>{
-                const l=lines[k],uci=l.pv[0];
-                const score=l.eval.mate!=null?(l.eval.mate>0?'+M'+l.eval.mate:'-M'+Math.abs(l.eval.mate)):((l.eval.cp>=0?'+':'')+(l.eval.cp/100).toFixed(2));
-                const div=document.createElement('div');div.className='line';
-                div.innerHTML='<span>'+(i+1)+'. '+uci.slice(0,2)+' -> '+uci.slice(2,4)+'</span><span class="sc">'+score+'</span>';
-                div.addEventListener('click',()=>{hintMove={from:{r:rankToRow(+uci[1]),c:fileToCol(uci[0])},to:{r:rankToRow(+uci[3]),c:fileToCol(uci[2])}};render();});
+
+          function performMove(mv){
+            history.push({board:board.slice(), state:{...state, castling:{...state.castling}}, lastMove});
+            if(history.length > 200) history.shift();
+            const {board:nb, state:ns} = makeMove(board,mv,state);
+            board = nb; state = ns;
+            lastMove = {from:mv.from, to:mv.to};
+            selectedSq = null; legalTargets = []; hintMove = null;
+            resultEl.classList.remove('show');
+            render();
+            updateStatus();
+          }
+
+          function updateStatus(){
+            statusEl.classList.remove('enemy','check');
+            const moves = legalMoves(board,state);
+            if(moves.length === 0){
+              if(inCheck(board,state.turn)){
+                const winner = state.turn==='w' ? 'чёрные' : 'белые';
+                statusEl.textContent = 'Мат! Победа: ' + winner;
+                statusEl.classList.add('check');
+              } else {
+                statusEl.textContent = 'Пат — ничья';
+              }
+              return;
+            }
+            if(!sfReady){
+              statusEl.textContent = 'Загрузка Stockfish...';
+              return;
+            }
+            const turn = state.turn==='w' ? 'белые' : 'чёрные';
+            if(inCheck(board,state.turn)){
+              statusEl.textContent = 'Шах! Ход: ' + turn;
+              statusEl.classList.add('check');
+              return;
+            }
+            statusEl.textContent = 'Ход: ' + turn + ' (твой ход — повторяй на доске)';
+            if(state.turn === 'b') statusEl.classList.add('enemy');
+          }
+
+          /* ---------- ПОДСКАЗКА (Stockfish) ---------- */
+          document.getElementById('hintBtn').onclick = () => {
+            if(legalMoves(board,state).length === 0){ return; }
+            if(!sf){ return; }
+            statusEl.textContent = 'Stockfish думает 2 сек...';
+            resultEl.classList.remove('show');
+            hintMove = null;
+            render();
+
+            askStockfish(toFEN(board,state), 2000, (lines, bestmove) => {
+              const keys = Object.keys(lines).map(Number).sort((a,b)=>a-b);
+              if(!keys.length){
+                if(bestmove && bestmove.startsWith('bestmove ')){
+                  const uci = bestmove.split(' ')[1];
+                  if(uci && uci !== '(none)'){
+                    hintMove = {
+                      from:{r:rankToRow(+uci[1]),c:fileToCol(uci[0])},
+                      to:{r:rankToRow(+uci[3]),c:fileToCol(uci[2])}
+                    };
+                    render();
+                    statusEl.textContent = 'Stockfish: ' + uci;
+                  }
+                }
+                return;
+              }
+              const first = lines[keys[0]];
+              const evalObj = first.eval;
+              resultEl.innerHTML = '';
+              keys.slice(0,3).forEach((k,i) => {
+                const l = lines[k];
+                const uci = l.pv[0];
+                const score = l.eval.mate != null
+                  ? (l.eval.mate>0 ? '+M'+l.eval.mate : '-M'+Math.abs(l.eval.mate))
+                  : ((l.eval.cp>=0?'+':'') + (l.eval.cp/100).toFixed(2));
+                const div = document.createElement('div');
+                div.className = 'line';
+                div.innerHTML = '<span>' + (i+1) + '. ' + uci.slice(0,2) + ' → ' + uci.slice(2,4) + '</span><span class="sc">' + score + '</span>';
+                div.addEventListener('click', () => {
+                  hintMove = {
+                    from:{r:rankToRow(+uci[1]),c:fileToCol(uci[0])},
+                    to:{r:rankToRow(+uci[3]),c:fileToCol(uci[2])}
+                  };
+                  render();
+                });
                 resultEl.appendChild(div);
               });
               resultEl.classList.add('show');
-              const uci=first.pv[0];hintMove={from:{r:rankToRow(+uci[1]),c:fileToCol(uci[0])},to:{r:rankToRow(+uci[3]),c:fileToCol(uci[2])}};render();
-              statusEl.textContent='Stockfish: '+((evalObj.cp>=0?'+':'')+(evalObj.cp/100).toFixed(2));
+              const uci = first.pv[0];
+              hintMove = {
+                from:{r:rankToRow(+uci[1]),c:fileToCol(uci[0])},
+                to:{r:rankToRow(+uci[3]),c:fileToCol(uci[2])}
+              };
+              render();
+              statusEl.textContent = 'Stockfish: ' +
+                (evalObj.mate != null ? 'мат ' + evalObj.mate : 'оценка ' + ((evalObj.cp>=0?'+':'') + (evalObj.cp/100).toFixed(2)));
             });
           };
-          function squareToCoord(sq){const{vr,vc}=realToVis(sq.r,sq.c);return[vc+0.5,vr+0.5];}
-          function drawArrow(from,to){
-            const[x1,y1]=squareToCoord(from),[x2,y2]=squareToCoord(to),dx=x2-x1,dy=y2-y1,len=Math.hypot(dx,dy);
-            if(len<0.01)return;const ux=dx/len,uy=dy/len,sx=x1+ux*0.38,sy=y1+uy*0.38,ex=x2-ux*0.42,ey=y2-uy*0.42;
-            arrowEl.innerHTML='<defs><marker id="ah" markerWidth="5" markerHeight="5" refX="3.5" refY="2.5" orient="auto"><path d="M0,0 L5,2.5 L0,5 Z" fill="#4a9eff"/></marker></defs><line x1="'+sx+'" y1="'+sy+'" x2="'+ex+'" y2="'+ey+'" stroke="#4a9eff" stroke-width="0.16" marker-end="url(#ah)" opacity="0.92"/>';
+
+          function squareToCoord(sq){
+            const {vr,vc} = realToVis(sq.r,sq.c);
+            return [vc+0.5, vr+0.5];
           }
-          document.getElementById('undoBtn').onclick=()=>{
-            if(aiThinking||!history.length)return;
-            const h=history.pop();board=h.board;state=h.state;lastMove=h.lastMove;
-            if(aiEnabled&&state.turn==='w'&&history.length){const h2=history.pop();board=h2.board;state=h2.state;lastMove=h2.lastMove;}
-            selectedSq=null;legalTargets=[];hintMove=null;resultEl.classList.remove('show');render();updateStatus();
+          function drawArrow(from,to){
+            const [x1,y1] = squareToCoord(from);
+            const [x2,y2] = squareToCoord(to);
+            const dx = x2-x1, dy = y2-y1, len = Math.hypot(dx,dy);
+            if(len < 0.01) return;
+            const ux = dx/len, uy = dy/len;
+            const sx = x1+ux*0.38, sy = y1+uy*0.38;
+            const ex = x2-ux*0.42, ey = y2-uy*0.42;
+            arrowEl.innerHTML = '<defs><marker id="ah" markerWidth="5" markerHeight="5" refX="3.5" refY="2.5" orient="auto"><path d="M0,0 L5,2.5 L0,5 Z" fill="#4a9eff"/></marker></defs><line x1="'+sx+'" y1="'+sy+'" x2="'+ex+'" y2="'+ey+'" stroke="#4a9eff" stroke-width="0.16" marker-end="url(#ah)" opacity="0.92"/>';
+          }
+
+          document.getElementById('undoBtn').onclick = () => {
+            if(!history.length) return;
+            const h = history.pop();
+            board = h.board; state = h.state; lastMove = h.lastMove;
+            selectedSq = null; legalTargets = []; hintMove = null;
+            resultEl.classList.remove('show');
+            render(); updateStatus();
           };
-          document.getElementById('newBtn').onclick=()=>{
-            board=startPosition();state=startState();history=[];selectedSq=null;legalTargets=[];lastMove=null;hintMove=null;aiThinking=false;resultEl.classList.remove('show');render();updateStatus();
+
+          document.getElementById('newBtn').onclick = () => {
+            board = startPosition(); state = startState();
+            history = []; selectedSq = null; legalTargets = [];
+            lastMove = null; hintMove = null;
+            resultEl.classList.remove('show');
+            render(); updateStatus();
           };
-          document.getElementById('flipBtn').onclick=()=>{flipped=!flipped;buildBoard();render();};
-          buildBoard();render();updateStatus();initStockfish();
+
+          document.getElementById('flipBtn').onclick = () => {
+            flipped = !flipped; buildBoard(); render();
+          };
+
+          buildBoard();
+          render();
+          updateStatus();
+          initStockfish();
           </script>
           </body>
           </html>
@@ -382,4 +569,3 @@ jobs:
         with:
           name: chess-apk
           path: app/build/outputs/apk/debug/app-debug.apk
-        
