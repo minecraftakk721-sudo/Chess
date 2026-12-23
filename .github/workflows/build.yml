@@ -54,7 +54,7 @@ jobs:
           android {
               namespace 'com.chess.hint'
               compileSdk 34
-              defaultConfig { applicationId "com.chess.hint"; minSdk 21; targetSdk 34; versionCode 8; versionName "8.0" }
+              defaultConfig { applicationId "com.chess.hint"; minSdk 21; targetSdk 34; versionCode 10; versionName "10.0" }
               compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
           }
           dependencies { implementation 'androidx.appcompat:appcompat:1.6.1' }
@@ -162,6 +162,8 @@ jobs:
           button{padding:10px 14px;border:0;border-radius:9px;background:#1c2029;color:#e8eaed;font-weight:600;cursor:pointer;border:1px solid #2f3643}
           button.primary{background:#4a9eff}
           button.primary:disabled{background:#333;color:#666;cursor:default}
+          button.bot{background:#ff9c4a;color:#111}
+          button.bot:disabled{background:#333;color:#666}
           .row{display:flex;gap:6px;flex-wrap:wrap;justify-content:center}
           #status{font-size:15px;color:#3ddc84;min-height:22px;text-align:center;font-weight:700;max-width:94vw}
           #status.enemy{color:#ffb84a}
@@ -183,6 +185,7 @@ jobs:
           </div>
           <div class="row">
             <button class="primary" id="hintBtn">Подсказка</button>
+            <button class="bot" id="autoBtn" style="display:none">▶ Автоход (5 сек)</button>
             <button id="undoBtn">Отменить</button>
             <button id="newBtn">Новая</button>
             <button id="flipBtn">⇅</button>
@@ -395,12 +398,14 @@ jobs:
           let legalTargets = [];
           let lastMove = null;
           let hintMove = null;
+          let autoTimer = null;
 
           const boardEl = document.getElementById('board');
           const statusEl = document.getElementById('status');
           const resultEl = document.getElementById('result');
           const hintTextEl = document.getElementById('hintText');
           const arrowEl = document.getElementById('arrow');
+          const autoBtn = document.getElementById('autoBtn');
 
           function visToReal(vr,vc){return{r:flipped?7-vr:vr,c:flipped?7-vc:vc};}
           function realToVis(r,c){return{vr:flipped?7-r:r,vc:flipped?7-c:c};}
@@ -513,6 +518,8 @@ jobs:
             lastMove = {from:mv.from, to:mv.to, badge:null};
             selectedSq = null; legalTargets = []; hintMove = null;
             resultEl.classList.remove('show');
+            autoBtn.style.display = 'none';
+            if(autoTimer){ clearInterval(autoTimer); autoTimer = null; }
             render();
             updateStatus();
 
@@ -579,6 +586,8 @@ jobs:
             statusEl.textContent = '';
             resultEl.classList.remove('show');
             hintMove = null;
+            autoBtn.style.display = 'none';
+            if(autoTimer){ clearInterval(autoTimer); autoTimer = null; }
             render();
 
             try{
@@ -596,6 +605,9 @@ jobs:
                 to:   { r: rankToRow(+first.uci[3]), c: fileToCol(first.uci[2]) }
               };
               render();
+
+              autoBtn.style.display = 'inline-block';
+              autoBtn.textContent = '▶ Автоход (5 сек)';
 
               resultEl.innerHTML = '';
               result.moves.slice(0,3).forEach((m,i) => {
@@ -623,12 +635,46 @@ jobs:
             btn.disabled = false;
           };
 
+          autoBtn.onclick = () => {
+            if(!hintMove) return;
+            if(autoTimer){
+              clearInterval(autoTimer);
+              autoTimer = null;
+              autoBtn.textContent = '▶ Автоход (5 сек)';
+              return;
+            }
+            let sec = 5;
+            autoBtn.textContent = '⏳ Ход через ' + sec + '…';
+            autoTimer = setInterval(() => {
+              sec--;
+              if(sec > 0){
+                autoBtn.textContent = '⏳ Ход через ' + sec + '…';
+              } else {
+                clearInterval(autoTimer);
+                autoTimer = null;
+                autoBtn.textContent = '▶ Автоход (5 сек)';
+                const all = legalMoves(board, state);
+                const mv = all.find(m =>
+                  m.from.r === hintMove.from.r && m.from.c === hintMove.from.c &&
+                  m.to.r === hintMove.to.r && m.to.c === hintMove.to.c
+                );
+                if(mv){
+                  performMove(mv);
+                  hintMove = null;
+                  autoBtn.style.display = 'none';
+                }
+              }
+            }, 1000);
+          };
+
           document.getElementById('undoBtn').onclick = () => {
             if(!history.length) return;
             const h = history.pop();
             board = h.board; state = h.state; lastMove = h.lastMove;
             selectedSq = null; legalTargets = []; hintMove = null;
             hintTextEl.textContent = '';
+            autoBtn.style.display = 'none';
+            if(autoTimer){ clearInterval(autoTimer); autoTimer = null; }
             resultEl.classList.remove('show');
             render(); updateStatus();
           };
@@ -638,6 +684,8 @@ jobs:
             history = []; selectedSq = null; legalTargets = [];
             lastMove = null; hintMove = null;
             hintTextEl.textContent = '';
+            autoBtn.style.display = 'none';
+            if(autoTimer){ clearInterval(autoTimer); autoTimer = null; }
             resultEl.classList.remove('show');
             render(); updateStatus();
           };
