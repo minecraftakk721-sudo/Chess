@@ -54,7 +54,7 @@ jobs:
           android {
               namespace 'com.chess.hint'
               compileSdk 34
-              defaultConfig { applicationId "com.chess.hint"; minSdk 21; targetSdk 34; versionCode 10; versionName "10.0" }
+              defaultConfig { applicationId "com.chess.hint"; minSdk 21; targetSdk 34; versionCode 11; versionName "11.0" }
               compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
           }
           dependencies { implementation 'androidx.appcompat:appcompat:1.6.1' }
@@ -367,26 +367,51 @@ jobs:
             return color + ' ' + names[type] + ': ' + uci[0] + uci[1] + ' → ' + uci[2] + uci[3] + cap + prom;
           }
 
+          /* ---------- ОЦЕНКА ХОДОВ (приближённая к chess.com) ---------- */
+          function cpToEP(cp){
+            if(cp == null) return null;
+            if(cp >= 10000) return 100;
+            if(cp <= -10000) return 0;
+            const w = 2 / (1 + Math.exp(-0.00368208 * cp)) - 1;
+            return 50 + 50 * w;
+          }
+
           function isSacrifice(board, mv, state){
             const p = board[idx(mv.from.r, mv.from.c)];
             if(!p) return false;
+            if(p[1] === 'P') return false;
             const after = makeMove(board, mv, state).board;
             const opp = p[0] === 'w' ? 'b' : 'w';
             return isAttacked(after, mv.to.r, mv.to.c, opp);
           }
 
-          function classifyMove(evalBefore, evalAfter, isBest, sacrifice, book){
+          function classifyMove(evalBefore, evalAfter, movedColor, isBest, book, wasWinning, secondBest){
             if(evalBefore == null || evalAfter == null) return null;
-            const diff = evalBefore - evalAfter;
+
+            // Переводим в EP с точки зрения ходившего
+            const beforeEp = movedColor === 'w' ? cpToEP(evalBefore) : cpToEP(-evalBefore);
+            const afterEp  = movedColor === 'w' ? cpToEP(evalAfter)  : cpToEP(-evalAfter);
+            const lossEp = beforeEp - afterEp;
+
             if(book) return { cls:'book', sym:'📖' };
-            if(isBest && diff <= 0.05 && !sacrifice) return { cls:'best', sym:'★' };
-            if(sacrifice && diff <= 0.1) return { cls:'brilliant', sym:'!!' };
-            if(diff < -0.5) return { cls:'great', sym:'!' };
-            if(diff <= 0.1) return { cls:'excellent', sym:'👍' };
-            if(diff <= 0.25) return { cls:'good', sym:'✓' };
-            if(diff <= 0.5) return { cls:'inaccuracy', sym:'?!' };
-            if(diff <= 1.5) return { cls:'mistake', sym:'?' };
-            if(diff <= 3) return { cls:'miss', sym:'✕' };
+            if(isBest && lossEp <= 0.02) return { cls:'best', sym:'★' };
+
+            // Brilliant — жертва и оценка не упала
+            if(isBest && lossEp <= 0.05 && !wasWinning){
+              // проверяем жертву
+              const sac = isSacrifice(board, lastMove, state);
+              if(sac) return { cls:'brilliant', sym:'!!' };
+            }
+
+            // Great — единственный хороший ход или сильное улучшение
+            if(lossEp < -0.10) return { cls:'great', sym:'!' };
+            if(isBest && secondBest != null && secondBest - afterEp > 0.15)
+              return { cls:'great', sym:'!' };
+
+            if(lossEp <= 0.02) return { cls:'excellent', sym:'👍' };
+            if(lossEp <= 0.05) return { cls:'good', sym:'✓' };
+            if(lossEp <= 0.10) return { cls:'inaccuracy', sym:'?!' };
+            if(lossEp <= 0.20) return { cls:'mistake', sym:'?' };
             return { cls:'blunder', sym:'??' };
           }
 
@@ -510,9 +535,11 @@ jobs:
 
           async function performMove(mv){
             const beforeFen = toFEN(board,state);
-            const sacrifice = isSacrifice(board, mv, state);
+            const movedColor = state.turn;
+
             history.push({board:board.slice(), state:{...state, castling:{...state.castling}}, lastMove});
             if(history.length > 200) history.shift();
+
             const {board:nb, state:ns} = makeMove(board,mv,state);
             board = nb; state = ns;
             lastMove = {from:mv.from, to:mv.to, badge:null};
@@ -528,12 +555,31 @@ jobs:
               const r1 = await getStockfishHint(beforeFen);
               const r2 = await getStockfishHint(toFEN(board,state));
               if(r1 && r2){
-                const evalBefore = r1.eval.mate != null ? (r1.eval.mate>0?10000:-10000) : r1.eval.cp;
-                const evalAfter  = r2.eval.mate != null ? (r2.eval.mate>0?10000:-10000) : r2.eval.cp;
-                const played = colToFile(mv.from.c)+rowToRank(mv.from.r)+colToFile(mv.to.c)+rowToRank(mv.to.r);
+                const evalBefore = r1.eval.mate != null
+                  ? (r1.eval.mate > 0 ? 10000 : -10000) : r1.eval.cp;
+                const evalAfter = r2.eval.mate != null
+                  ? (r2.eval.mate > 0 ? 10000 : -10000) : r2.eval.cp;
+
+                const played = colToFile(mv.from.c)+rowToRank(mv.from.r)
+                             + colToFile(mv.to.c)+rowToRank(mv.to.r);
                 const bestBefore = r1.moves && r1.moves[0] ? r1.moves[0].uci : null;
                 const isBest = played === bestBefore;
-                const badge = classifyMove(evalBefore, evalAfter, isBest, sacrifice, book);
+
+                // был ли ходивший уже выигрывающим?
+                const epBeforeForMover = movedColor === 'w'
+                  ? cpToEP(evalBefore) : cpToEP(-evalBefore);
+                const wasWinning = epBeforeForMover >= 95;
+
+                // оценка второго лучшего хода (для Great)
+                let secondBest = null;
+                if(r1.moves && r1.moves.length > 1){
+                  const cp2 = r1.moves[1].eval.cp;
+                  if(cp2 != null){
+                    secondBest = movedColor === 'w' ? cpToEP(cp2) : cpToEP(-cp2);
+                  }
+                }
+
+                const badge = classifyMove(evalBefore, evalAfter, movedColor, isBest, book, wasWinning, secondBest);
                 if(badge){ lastMove.badge = badge; render(); }
               }
             } catch(e) { console.warn(e); }
