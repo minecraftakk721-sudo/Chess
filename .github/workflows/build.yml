@@ -54,7 +54,7 @@ jobs:
           android {
               namespace 'com.chess.hint'
               compileSdk 34
-              defaultConfig { applicationId "com.chess.hint"; minSdk 21; targetSdk 34; versionCode 11; versionName "11.0" }
+              defaultConfig { applicationId "com.chess.hint"; minSdk 21; targetSdk 34; versionCode 12; versionName "12.0" }
               compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
           }
           dependencies { implementation 'androidx.appcompat:appcompat:1.6.1' }
@@ -185,7 +185,7 @@ jobs:
           </div>
           <div class="row">
             <button class="primary" id="hintBtn">Подсказка</button>
-            <button class="bot" id="autoBtn" style="display:none">▶ Автоход (5 сек)</button>
+            <button class="bot" id="autoBtn" style="display:none">▶ Автоход (3 сек)</button>
             <button id="undoBtn">Отменить</button>
             <button id="newBtn">Новая</button>
             <button id="flipBtn">⇅</button>
@@ -339,14 +339,30 @@ jobs:
             return null;
           }
 
-          async function isBookMove(fen){
-            try {
-              const url = 'https://explorer.lichess.ovh/lichess?variant=standard&fen=' + encodeURIComponent(fen) + '&limit=1';
-              const resp = await fetch(url);
-              if(!resp.ok) return false;
-              const data = await resp.json();
-              return data && data.moves && data.moves.length > 0;
-            } catch(e) { return false; }
+          const LOCAL_BOOK = new Set([
+            'e2e4','d2d4','g1f3','c2c4','e2e3','d2d3','g2g3','b2b3','f2f4',
+            'e7e5','d7d5','g8f6','c7c5','e7e6','d7d6','g7g6','b7b6','f7f5',
+            'e4e5','e4e6','e4c5','d4d5','d4f6','d4e6','c4e5','c4c5','c4f6',
+            'd1h5','d1g4','d1f3','f3g5','f3e5','g2g4','d2d4','e2e4','e2e3'
+          ]);
+
+          async function isBookMove(fen, uci){
+            if(uci && uci.length >= 4){
+              const played = uci.slice(0,4);
+              try {
+                const url = 'https://explorer.lichess.ovh/lichess?variant=standard&fen='
+                  + encodeURIComponent(fen) + '&limit=10';
+                const resp = await fetch(url);
+                if(resp.ok){
+                  const data = await resp.json();
+                  if(data && data.moves){
+                    if(data.moves.some(m => m.uci === played)) return true;
+                  }
+                }
+              } catch(e) { console.warn('Explorer:', e); }
+              if(LOCAL_BOOK.has(played)) return true;
+            }
+            return false;
           }
 
           function uciToRussian(uci, board){
@@ -367,7 +383,7 @@ jobs:
             return color + ' ' + names[type] + ': ' + uci[0] + uci[1] + ' → ' + uci[2] + uci[3] + cap + prom;
           }
 
-          /* ---------- ОЦЕНКА ХОДОВ (приближённая к chess.com) ---------- */
+          /* ---------- ОЦЕНКА ---------- */
           function cpToEP(cp){
             if(cp == null) return null;
             if(cp >= 10000) return 100;
@@ -385,29 +401,23 @@ jobs:
             return isAttacked(after, mv.to.r, mv.to.c, opp);
           }
 
-          function classifyMove(evalBefore, evalAfter, movedColor, isBest, book, wasWinning, secondBest){
+          function classifyMove(evalBefore, evalAfter, movedColor, isBest, book, wasWinning, secondBest, mv, beforeBoard, beforeState){
+            if(book) return { cls:'book', sym:'📖' };
             if(evalBefore == null || evalAfter == null) return null;
 
-            // Переводим в EP с точки зрения ходившего
             const beforeEp = movedColor === 'w' ? cpToEP(evalBefore) : cpToEP(-evalBefore);
             const afterEp  = movedColor === 'w' ? cpToEP(evalAfter)  : cpToEP(-evalAfter);
             const lossEp = beforeEp - afterEp;
 
-            if(book) return { cls:'book', sym:'📖' };
-            if(isBest && lossEp <= 0.02) return { cls:'best', sym:'★' };
-
-            // Brilliant — жертва и оценка не упала
             if(isBest && lossEp <= 0.05 && !wasWinning){
-              // проверяем жертву
-              const sac = isSacrifice(board, lastMove, state);
-              if(sac) return { cls:'brilliant', sym:'!!' };
+              if(isSacrifice(beforeBoard, mv, beforeState))
+                return { cls:'brilliant', sym:'!!' };
             }
 
-            // Great — единственный хороший ход или сильное улучшение
-            if(lossEp < -0.10) return { cls:'great', sym:'!' };
             if(isBest && secondBest != null && secondBest - afterEp > 0.15)
               return { cls:'great', sym:'!' };
-
+            if(lossEp < -0.10) return { cls:'great', sym:'!' };
+            if(isBest && lossEp <= 0.02) return { cls:'best', sym:'★' };
             if(lossEp <= 0.02) return { cls:'excellent', sym:'👍' };
             if(lossEp <= 0.05) return { cls:'good', sym:'✓' };
             if(lossEp <= 0.10) return { cls:'inaccuracy', sym:'?!' };
@@ -535,6 +545,8 @@ jobs:
 
           async function performMove(mv){
             const beforeFen = toFEN(board,state);
+            const beforeBoard = board.slice();
+            const beforeState = {...state, castling:{...state.castling}};
             const movedColor = state.turn;
 
             history.push({board:board.slice(), state:{...state, castling:{...state.castling}}, lastMove});
@@ -551,26 +563,25 @@ jobs:
             updateStatus();
 
             try {
-              const book = await isBookMove(beforeFen);
+              const playedUci = colToFile(mv.from.c)+rowToRank(mv.from.r)
+                              + colToFile(mv.to.c)+rowToRank(mv.to.r);
+              const book = await isBookMove(beforeFen, playedUci);
               const r1 = await getStockfishHint(beforeFen);
               const r2 = await getStockfishHint(toFEN(board,state));
+
               if(r1 && r2){
                 const evalBefore = r1.eval.mate != null
                   ? (r1.eval.mate > 0 ? 10000 : -10000) : r1.eval.cp;
                 const evalAfter = r2.eval.mate != null
                   ? (r2.eval.mate > 0 ? 10000 : -10000) : r2.eval.cp;
 
-                const played = colToFile(mv.from.c)+rowToRank(mv.from.r)
-                             + colToFile(mv.to.c)+rowToRank(mv.to.r);
                 const bestBefore = r1.moves && r1.moves[0] ? r1.moves[0].uci : null;
-                const isBest = played === bestBefore;
+                const isBest = playedUci === bestBefore;
 
-                // был ли ходивший уже выигрывающим?
                 const epBeforeForMover = movedColor === 'w'
                   ? cpToEP(evalBefore) : cpToEP(-evalBefore);
                 const wasWinning = epBeforeForMover >= 95;
 
-                // оценка второго лучшего хода (для Great)
                 let secondBest = null;
                 if(r1.moves && r1.moves.length > 1){
                   const cp2 = r1.moves[1].eval.cp;
@@ -579,8 +590,14 @@ jobs:
                   }
                 }
 
-                const badge = classifyMove(evalBefore, evalAfter, movedColor, isBest, book, wasWinning, secondBest);
+                const badge = classifyMove(
+                  evalBefore, evalAfter, movedColor, isBest, book,
+                  wasWinning, secondBest, mv, beforeBoard, beforeState
+                );
                 if(badge){ lastMove.badge = badge; render(); }
+              } else if(book){
+                lastMove.badge = { cls:'book', sym:'📖' };
+                render();
               }
             } catch(e) { console.warn(e); }
           }
@@ -653,7 +670,7 @@ jobs:
               render();
 
               autoBtn.style.display = 'inline-block';
-              autoBtn.textContent = '▶ Автоход (5 сек)';
+              autoBtn.textContent = '▶ Автоход (3 сек)';
 
               resultEl.innerHTML = '';
               result.moves.slice(0,3).forEach((m,i) => {
@@ -686,10 +703,10 @@ jobs:
             if(autoTimer){
               clearInterval(autoTimer);
               autoTimer = null;
-              autoBtn.textContent = '▶ Автоход (5 сек)';
+              autoBtn.textContent = '▶ Автоход (3 сек)';
               return;
             }
-            let sec = 5;
+            let sec = 3;
             autoBtn.textContent = '⏳ Ход через ' + sec + '…';
             autoTimer = setInterval(() => {
               sec--;
@@ -698,7 +715,7 @@ jobs:
               } else {
                 clearInterval(autoTimer);
                 autoTimer = null;
-                autoBtn.textContent = '▶ Автоход (5 сек)';
+                autoBtn.textContent = '▶ Автоход (3 сек)';
                 const all = legalMoves(board, state);
                 const mv = all.find(m =>
                   m.from.r === hintMove.from.r && m.from.c === hintMove.from.c &&
